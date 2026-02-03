@@ -1,6 +1,6 @@
 # MemType
 
-An official source code for the paper Memory Type Matters: Enhancing Long-Term Memory in Large Language Models with Hybrid Strategies.
+An official source code for the paper Memory Type Varies: Empowering LLM Agents for Long-Term Memory with Diverse Strategies.
 
 ### TriMEM Benchmark
   TriMEM is a memory multi-classification dataset we constructed, which categorizes memory into: Episodic Memory, Personal Semantic Memory, and General Semantic Memory, with binary labels (0 or 1) indicating whether the memory belongs to each type.
