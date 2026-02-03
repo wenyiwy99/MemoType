@@ -203,7 +203,7 @@ MemoType/
 
 We thank the creators of the following resources:
 
-- [LoCoMo](https://github.com/snap-stanford/locomo) - Long-context conversation dataset
+- [LoCoMo](https://github.com/snap-research/locomo) - Long-context conversation dataset
 - [LongMemEval](https://github.com/xiaowu0162/LongMemEval) - Long-term memory evaluation benchmark
 - [Contriever](https://github.com/facebookresearch/contriever) - Dense retriever
 
