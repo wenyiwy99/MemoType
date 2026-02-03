@@ -214,7 +214,7 @@ We thank the creators of the following resources:
 If you find this work useful, please cite our paper:
 
 ```bibtex
-@article{memotype2024,
+@article{memotype,
   title={Memory Type Varies: Empowering LLM Agents for Long-Term Memory with Diverse Strategies},
   author={},
   journal={},
