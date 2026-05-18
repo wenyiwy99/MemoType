@@ -255,15 +255,69 @@ def evaluate_sim(pred_list, gt_list, truncate_pred=True, truncate_gt=False):
 
     return metrics
 
+def evaluate_rouge_all(pred_list, gt_list, truncate_pred=False):
+    """Compute ROUGE-1/2/L/Lsum F-measure (in %) using HuggingFace evaluate."""
+    if truncate_pred:
+        pred_list = [p.lstrip("\n").split("\n")[0].strip() for p in pred_list]
+    rouge = evaluate.load("rouge")
+    res = rouge.compute(predictions=pred_list, references=gt_list, use_stemmer=True)
+    out = {}
+    for k_in, k_out in [
+        ("rouge1", "Rouge1"),
+        ("rouge2", "Rouge2"),
+        ("rougeL", "RougeL"),
+        ("rougeLsum", "RougeLsum"),
+    ]:
+        v = res.get(k_in, 0.0)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            v = 0.0
+        out[k_out] = v * 100
+    return out
+
+
+METRIC_ORDER = [
+    "GPT4Judge",
+    "F1",
+    "BLEU",
+    "Rouge1",
+    "Rouge2",
+    "RougeL",
+    "RougeLsum",
+    "BERTScore",
+]
+
+
+def _compute_all_metrics(pred_list, gt_list, llm_results):
+    metrics = {k: 0.0 for k in METRIC_ORDER}
+    if not pred_list:
+        return metrics
+    sim = evaluate_sim(pred_list, gt_list, truncate_pred=False)
+    rouge = evaluate_rouge_all(pred_list, gt_list, truncate_pred=False)
+    f1 = evaluate_match(pred_list, gt_list, truncate_pred=False)
+    metrics["GPT4Judge"] = sum(llm_results) / len(llm_results) * 100
+    metrics["F1"] = f1["qa_f1_score"]
+    metrics["BLEU"] = sim["Bleu"]
+    metrics["Rouge1"] = rouge["Rouge1"]
+    metrics["Rouge2"] = rouge["Rouge2"]
+    metrics["RougeL"] = rouge["RougeL"]
+    metrics["RougeLsum"] = rouge["RougeLsum"]
+    metrics["BERTScore"] = sim["Bertscore"]
+    return metrics
+
+
 def gen_res_save(pred_all, answer_all, llm_results, csv_path):
-    gen_res = evaluate_sim(pred_all, answer_all, truncate_pred=False)
-    gen_res['GPT4J'] = sum(llm_results) /len(llm_results) *100
-    
-    ordered_keys = ['GPT4J', 'Bleu', 'Bertscore']
-    ordered_gen_res = {key: gen_res[key] for key in ordered_keys}
-    print(ordered_gen_res)
+    """Compute the 8-column metric table (GPT4Judge / F1 / BLEU / Rouge1/2/L/Lsum
+    / BERTScore) and write a single-row CSV at ``csv_path``."""
     import csv
-    with open(csv_path, 'w', newline='', encoding='utf-8') as csvfile:
+    import os
+
+    metrics = _compute_all_metrics(pred_all, answer_all, llm_results)
+    print({k: round(metrics[k], 4) for k in METRIC_ORDER})
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+    with open(csv_path, "w", newline="", encoding="utf-8") as csvfile:
         writer = csv.writer(csvfile)
-        writer.writerow(ordered_gen_res.keys())
-        writer.writerow(ordered_gen_res.values())
+        writer.writerow(METRIC_ORDER)
+        writer.writerow([metrics[k] for k in METRIC_ORDER])
+    return metrics

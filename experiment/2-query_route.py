@@ -1,96 +1,205 @@
-# Copyright (c) 2024 Microsoft
-# Licensed under The MIT License [see LICENSE for details]
-"""
-File: query_route.py
-Description: route the query to its corresponding type and store the route result of memory .
+"""Query routing: generate K=5 hypothetical memories per question, classify
+each with the Memory Type Router, and take the dominant prediction as
+the query's type (Type-Aware Memory Filtering in the paper). For queries
+classified as Episodic Memory, also extract the (Time, Person, Location,
+Event) elements used by the EM retrieval strategy.
 """
 
-import os
-import sys
-import json
-import torch
 import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+
 import numpy as np
+import torch
 from tqdm import tqdm
-from transformers import BertTokenizer, BertForSequenceClassification
-from data_utils import load_data, memory_setup, memory_route, store_route
 
-os.environ["CUDA_VISIBLE_DEVICES"] = "3"
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from model.memotype import MemoType
-
-
+from async_llm import run_async  # noqa: E402
+from data_utils import extract_event_query, load_data, memory_setup  # noqa: E402
+from model.prompt_registry import prompts  # noqa: E402
 
 MEM_TYPES = ["EM", "PM", "GM"]
 ELEMENTS = ["T", "P", "L"]
+K_HYPOTHETICAL = 5  # K in Section 2.3 (number of hypothetical memories per query).
 
-def main(data_name, batch):
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    data_path = os.path.join(base_dir, f'data/process_data/{data_name}.json')
-    route_res_path = os.path.join(base_dir, f"data/process_data/{data_name}/{data_name}_memory_routed.json")
-    router_path = os.path.join(base_dir, f'model/router/')
-    save_path = os.path.join(base_dir, f"data/process_data/{data_name}/{data_name}_routed.json")
-    os.makedirs(os.path.dirname(save_path), exist_ok=True)
 
-    data, mem_route_dict = load_data(data_path), load_data(route_res_path)
-    if not data_name.startswith("longmemeval"): batch = 1
-    fm_idx, query_list, memory_list = 0, [], []
+SYSTEM_PROMPT = (
+    "You are a memory router. Classify the dialogue below into zero or more of these "
+    "three memory categories:\n\n"
+    "- EM (Episodic Memory): a specific event/episode anchored in time, place, "
+    "participants or actions (incl. future plans with concrete details). Habits "
+    "or general patterns do NOT count.\n"
+    "- PM (Personal Semantic Memory): facts tied to a specific person -- preferences, "
+    "habits, background, identity, emotions, intentions or plans without concrete details.\n"
+    "- GM (General Semantic Memory): non-personalized world knowledge -- facts, concepts, "
+    "objective descriptions of places/objects, broadly applicable advice.\n\n"
+    "A text may belong to multiple categories. Output only the matching tags joined by "
+    "\", \" (e.g. \"EM, PM\"). If none apply, output \"None\". No explanation."
+)
 
-    memo = MemoType()
-    tokenizer = BertTokenizer.from_pretrained(router_path)
-    model = BertForSequenceClassification.from_pretrained(router_path)
-    device = torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
+
+def build_router_prompt(text: str) -> str:
+    return f"{SYSTEM_PROMPT}\n\nDialogue:\n{text}\n\nTags:"
+
+
+_TAG_RE = re.compile(r"\b(EM|PM|GM|None)\b", flags=re.IGNORECASE)
+
+
+def parse_tags(generated: str):
+    found = [t.upper() for t in _TAG_RE.findall(generated)]
+    out = [0, 0, 0]
+    if "EM" in found:
+        out[0] = 1
+    if "PM" in found:
+        out[1] = 1
+    if "GM" in found:
+        out[2] = 1
+    return out
+
+
+def load_router(adapter_path: str, base_path: str, device: torch.device):
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(adapter_path, trust_remote_code=True)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    tok.padding_side = "left"
+
+    base = AutoModelForCausalLM.from_pretrained(
+        base_path, torch_dtype=torch.bfloat16, trust_remote_code=True,
+    )
+    model = PeftModel.from_pretrained(base, adapter_path)
     model.to(device)
     model.eval()
-
-    # generate the fake memory of the query.
-    for sample in tqdm(data):
-        qa_list = sample['qa']
-        for qa in qa_list:
-            query_list.append(qa['question'])
-    for i in tqdm(range(0, len(query_list), 100)):
-        batch_query_list = query_list[i:i+100]
-        memory_list.extend(memo.memory_gen(batch_query_list, data_name))  
+    return model, tok
 
 
-    # route the query type and store the memory route result.
-    for sample in tqdm(data):
-        his_samples = sample["sessions"]
+@torch.no_grad()
+def classify_batch(texts, model, tok, device, max_new_tokens=8, max_input_len=480):
+    enc = tok(
+        [build_router_prompt(t) for t in texts],
+        return_tensors="pt", padding=True, truncation=True, max_length=max_input_len,
+    ).to(device)
+    out_ids = model.generate(
+        **enc,
+        max_new_tokens=max_new_tokens,
+        do_sample=False,
+        num_beams=1,
+        pad_token_id=tok.pad_token_id,
+        eos_token_id=tok.eos_token_id,
+    )
+    gen = out_ids[:, enc["input_ids"].shape[1]:]
+    return [parse_tags(d) for d in tok.batch_decode(gen, skip_special_tokens=True)]
+
+
+def gen_hypothetical_memories(query_list, data_name: str, k: int = K_HYPOTHETICAL):
+    """Generate ``k`` hypothetical memories per query (Eq. 1 in the paper)."""
+    template = prompts.hyde_memory_gen(data_name)
+    flat_prompts = []
+    for q in query_list:
+        flat_prompts.extend([template.format(query_to_be_answered=q)] * k)
+    answers = asyncio.run(
+        run_async(flat_prompts, model="gpt-4o-mini", temp=2, topp=0.9)
+    )
+    return [answers[i:i + k] for i in range(0, len(answers), k)]
+
+
+def extract_em_query_events(data, data_name: str):
+    """Decompose EM queries into (Time, Person, Location, Event) so the EM
+    retrieval strategy can score element-wise alignment."""
+    template = prompts.query_event_extract(data_name)
+    em_jobs, em_prompts = [], []
+    for sample in data:
+        for qa in sample["qa"]:
+            if qa.get("retrieval_type") == "EM":
+                em_jobs.append(qa)
+                em_prompts.append(template.format(text_to_be_processed=qa["question"]))
+    if not em_prompts:
+        return
+    parsed = extract_event_query(asyncio.run(run_async(em_prompts)))
+    for qa, ev in zip(em_jobs, parsed):
+        qa["query_event"] = ev if ev else {"key": [], "val": []}
+    for sample in data:
+        for qa in sample["qa"]:
+            if qa.get("retrieval_type") == "EM" and "query_event" not in qa:
+                qa["query_event"] = {"key": [], "val": []}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="locomo",
+                    choices=["locomo", "longmemeval_s", "longmemeval_m", "perltqa"])
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--adapter", required=True,
+                    help="LoRA adapter directory saved by 0-router_training.py.")
+    ap.add_argument("--qwen3-base", default="Qwen/Qwen3-1.7B",
+                    help="HF id (auto-downloaded) or local path to Qwen3-1.7B.")
+    args = ap.parse_args()
+
+    data_path = f"data/process_data/{args.data}.json"
+    out_dir = f"data/process_data/{args.data}"
+    mem_routed_path = f"{out_dir}/{args.data}_memory_routed.json"
+    save_path = f"{out_dir}/{args.data}_routed.json"
+    os.makedirs(out_dir, exist_ok=True)
+
+    data = load_data(data_path)
+    mem_route_dict = load_data(mem_routed_path)
+
+    # K hypothetical memories per query (HyDE-style; chunked to keep async
+    # batches small enough).
+    query_list = [qa["question"] for sample in data for qa in sample["qa"]]
+    memory_list = []
+    for i in tqdm(range(0, len(query_list), 100), desc="hypothetical_mem"):
+        memory_list.extend(gen_hypothetical_memories(query_list[i:i + 100], args.data))
+
+    # Classify each hypothetical memory; the dominant type is the query type.
+    device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
+    model, tok = load_router(args.adapter, args.qwen3_base, device)
+
+    fm_idx = 0
+    for sample in tqdm(data, desc="route"):
         sample.update(memory_setup())
-        for his_sess_id in his_samples.keys():
-            sess_route = mem_route_dict[his_sess_id]
-            store_route(sample, sess_route)
-        qa_list = sample['qa']
-        for qa in qa_list:
-            qa['fake_memory'] = memory_list[fm_idx]
+        # Flatten the per-session route into sample-level lists; the schema
+        # matches _memory_routed.json so it can be merged in place.
+        for sid in sample["sessions"].keys():
+            if sid in mem_route_dict:
+                sess_route = mem_route_dict[sid]
+                sample["EM"].extend(sess_route.get("EM", []))
+                sample["PM"].extend(sess_route.get("PM", []))
+                sample["GM"].extend(sess_route.get("GM", []))
+                sample["EM_Index"].extend(sess_route.get("EM_Index", []))
+                for ele in ELEMENTS:
+                    sample["EM_Info"][ele].extend(
+                        sess_route.get("EM_Info", {}).get(ele, [])
+                    )
+        for qa in sample["qa"]:
+            qa["fake_memory"] = memory_list[fm_idx]
             fm_idx += 1
-            type_list = memory_route(qa['fake_memory'], model, tokenizer, device)
-            type_count = np.sum(np.stack(type_list, axis=0), axis=0)
-            qa["retrieval_scope"] = [MEM_TYPES[i] for i in range(len(type_count)) if type_count[i] > 0]
-            qa["retrieval_type"] = MEM_TYPES[np.argmax(type_count)]
+            preds = []
+            for j in range(0, len(qa["fake_memory"]), args.batch):
+                preds.extend(
+                    classify_batch(qa["fake_memory"][j:j + args.batch],
+                                   model, tok, device)
+                )
+            counts = np.sum(np.stack(preds, axis=0), axis=0)
+            qa["retrieval_scope"] = [
+                MEM_TYPES[i] for i in range(len(counts)) if counts[i] > 0
+            ]
+            qa["retrieval_type"] = MEM_TYPES[int(np.argmax(counts))]
 
-    # hybrid query expansion strategy.
-    for i in tqdm(range(0, len(data), batch)):  
-        batch_data = data[i:i+batch]
-        key_list, ev_list = memo.hybrid_query_expansion(batch_data)
-        pm_index, em_index = 0, 0
-        for sample in batch_data:
-            for qa in sample['qa']:
-                if qa['retrieval_type'] == 'PM':
-                    qa['query_keywords'] = key_list[pm_index]
-                    pm_index += 1
-                if qa['retrieval_type'] == 'EM':
-                    qa['query_event'] = ev_list[em_index]
-                    em_index += 1
-    with open(save_path, "w", encoding="utf-8") as f:  
+    del model
+    torch.cuda.empty_cache()
+
+    extract_em_query_events(data, args.data)
+
+    with open(save_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=4)
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description="route the query to its corresponding type and store the route result of memory.")
-    parser.add_argument('--data', default='locomo')
-    parser.add_argument('--batch', default=200, 
-                        help='The batches number for parallel invocation of the LLM')
-    args = parser.parse_args()
-    print(args)
 
-    main(args.data, args.batch)
+if __name__ == "__main__":
+    main()
