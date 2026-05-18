@@ -67,7 +67,7 @@ def response_generation_dated() -> str:
 
 
 def llm_judge() -> str:
-    """GPT-4o LLM-as-judge prompt."""
+    """GPT-5.2 LLM-as-judge prompt."""
     return _load("common", "llm_judge.md")
 
 

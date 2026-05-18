@@ -170,7 +170,7 @@ python experiment/3-retrieve.py --data locomo --retriever contriever
 
 Query-conditioned pruning + answer generation: the LLM first drafts an
 answer while citing the memory references it relied on, then re-answers
-using only the cited memories. GPT-4o judges the final response.
+using only the cited memories. GPT-5.2 judges the final response.
 
 ```bash
 python experiment/4-generate.py --data locomo --retriever contriever
@@ -182,7 +182,7 @@ Outputs:
   intermediates (Stage-1 draft, parsed refs, Stage-2 response, judge
   verdict).
 - `result/generation/<data>_generation.csv` -- 8-column main table:
-  `GPT4Judge / F1 / BLEU / Rouge1 / Rouge2 / RougeL / RougeLsum /
+  `GPT5Judge / F1 / BLEU / Rouge1 / Rouge2 / RougeL / RougeLsum /
   BERTScore`.
 
 ### Quick Start

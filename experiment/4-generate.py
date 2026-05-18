@@ -5,7 +5,7 @@
            memories it relied on (the pruning judgment J_LLM(m_i, q)).
   Stage 2: the LLM re-answers using only the selected memories.
 
-GPT-4o then judges the final response against the gold answer.
+GPT-5.2 then judges the final response against the gold answer.
 """
 
 import argparse
@@ -179,7 +179,7 @@ def main(data_name, retriever, topk, judge_model, gen_model):
         )
     stage2_outputs = asyncio.run(run_async(stage2_prompts, model=gen_model))
 
-    # Judge each (question, gold, prediction) triple with GPT-4o.
+    # Judge each (question, gold, prediction) triple with GPT-5.2.
     pred_all, answer_all, judge_prompts = [], [], []
     cursor = 0
     for sample in data:
@@ -208,8 +208,8 @@ def main(data_name, retriever, topk, judge_model, gen_model):
     for sample in data:
         for qa in sample["qa"]:
             ok = "yes" in (judge_outputs[cursor] or "").lower()
-            qa["g4j"] = 1 if ok else 0
-            llm_results.append(qa["g4j"])
+            qa["g5j"] = 1 if ok else 0
+            llm_results.append(qa["g5j"])
             cursor += 1
 
     with open(save_path, "w", encoding="utf-8") as f:
@@ -226,7 +226,7 @@ if __name__ == "__main__":
                         choices=["contriever", "mpnet", "minilm", "qaminilm"])
     parser.add_argument("--topk", type=int, default=None,
                         help="default: locomo=10, others=3")
-    parser.add_argument("--judge-model", default="gpt-4o")
+    parser.add_argument("--judge-model", default="gpt-5.2")
     parser.add_argument("--gen-model", default="gpt-4o-mini")
     args = parser.parse_args()
 

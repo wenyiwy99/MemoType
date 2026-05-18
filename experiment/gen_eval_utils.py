@@ -278,7 +278,7 @@ def evaluate_rouge_all(pred_list, gt_list, truncate_pred=False):
 
 
 METRIC_ORDER = [
-    "GPT4Judge",
+    "GPT5Judge",
     "F1",
     "BLEU",
     "Rouge1",
@@ -296,7 +296,7 @@ def _compute_all_metrics(pred_list, gt_list, llm_results):
     sim = evaluate_sim(pred_list, gt_list, truncate_pred=False)
     rouge = evaluate_rouge_all(pred_list, gt_list, truncate_pred=False)
     f1 = evaluate_match(pred_list, gt_list, truncate_pred=False)
-    metrics["GPT4Judge"] = sum(llm_results) / len(llm_results) * 100
+    metrics["GPT5Judge"] = sum(llm_results) / len(llm_results) * 100
     metrics["F1"] = f1["qa_f1_score"]
     metrics["BLEU"] = sim["Bleu"]
     metrics["Rouge1"] = rouge["Rouge1"]
@@ -308,7 +308,7 @@ def _compute_all_metrics(pred_list, gt_list, llm_results):
 
 
 def gen_res_save(pred_all, answer_all, llm_results, csv_path):
-    """Compute the 8-column metric table (GPT4Judge / F1 / BLEU / Rouge1/2/L/Lsum
+    """Compute the 8-column metric table (GPT5Judge / F1 / BLEU / Rouge1/2/L/Lsum
     / BERTScore) and write a single-row CSV at ``csv_path``."""
     import csv
     import os
