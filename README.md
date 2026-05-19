@@ -9,7 +9,7 @@ Official implementation of the paper **"Memory Type Varies: Empowering LLM Agent
 ## Table of Contents
 
 - [Overview](#overview)
-- [TriMEM Benchmark](#trimem-benchmark)
+- [TriMEM Dataset](#trimem-dataset)
 - [Installation](#installation)
 - [Data Preparation](#data-preparation)
 - [Usage](#usage)
@@ -29,17 +29,17 @@ Inspired by Tulving's distinction between episodic and semantic memory, **MemoTy
 
 | Memory Type | Description | Retrieval Strategy |
 |-------------|-------------|--------------------|
-| **Episodic Memory (EM)** | Events anchored in time/place/participants (*"George and I climbed Mount Tai last month"*) | Decompose-then-align: extract (Time, Person, Location, Event) elements and add element-wise similarity to the base score. |
-| **Personal Semantic Memory (PM)** | User-related facts/preferences (*"I studied mathematics at NYU"*) | Reverse expansion: generate K hypothetical *queries* per memory; relevance = max similarity over them. |
-| **General Semantic Memory (GM)** | World knowledge (*"Water boils at 100°C"*) | HyDE: generate hypothetical memories from the query and fuse with the original query. |
+| **Episodic Memory (EM)** | Events anchored in time/place/participants (*"George and I climbed Mount Tai last month"*) | Event-element decomposition and alignment |
+| **Personal Semantic Memory (PM)** | User-related facts/preferences (*"I studied mathematics at NYU"*) | Hypothetical query expansion |
+| **General Semantic Memory (GM)** | World knowledge (*"Water boils at 100°C"*) | Hypothetical memory retrieval |
 
 A lightweight **Memory Type Router** (Qwen3-1.7B + LoRA, trained on TriMEM) classifies every memory turn. A symmetric **Query Type Router** classifies queries by generating K=5 hypothetical memories and voting on their predicted types. Channel rankings are fused with **Reciprocal Rank Fusion**.
 
 ---
 
-## TriMEM Benchmark
+## TriMEM Dataset
 
-We construct **TriMEM**, a memory multi-classification benchmark for evaluating memory type classification. Each memory entry is labeled with binary indicators (0 or 1) for the three memory types.
+We construct **TriMEM**, a memory multi-classification dataset for evaluating memory type classification. Each memory entry is labeled with binary indicators (0 or 1) for the three memory types.
 
 | Dataset | Format | Labels |
 |---------|--------|--------|
@@ -145,10 +145,7 @@ python experiment/1-memory_route.py --data locomo --adapter $ADAPTER
 
 ### Step 2: Embedding Construction & Query Routing
 
-Encode session turns (and EM T/P/L elements) into embeddings, then route
-queries via the Query Type Router: K=5 hypothetical memories are
-generated per query, classified by the same router, and the dominant
-type is taken as the query type.
+Build memory embeddings and route each query to its predicted type.
 
 ```bash
 python experiment/2-construct_emb.py --data locomo --retriever contriever
@@ -157,10 +154,7 @@ python experiment/2-query_route.py   --data locomo --adapter $ADAPTER
 
 ### Step 3: Retrieval
 
-Type-aware retrieval: each query is restricted to its predicted type's
-subspace, then a tailored strategy is applied (event-element alignment
-for EM, doc2query expansion for PM, HyDE for GM). Channel rankings are
-fused with Reciprocal Rank Fusion.
+Run type-aware retrieval with the strategy tailored to each memory type.
 
 ```bash
 python experiment/3-retrieve.py --data locomo --retriever contriever
@@ -168,9 +162,7 @@ python experiment/3-retrieve.py --data locomo --retriever contriever
 
 ### Step 4: Generation
 
-Query-conditioned pruning + answer generation: the LLM first drafts an
-answer while citing the memory references it relied on, then re-answers
-using only the cited memories. GPT-5.2 judges the final response.
+Generate the final answer and evaluate it.
 
 ```bash
 python experiment/4-generate.py --data locomo --retriever contriever
@@ -239,13 +231,6 @@ MemoType/
 ├── environment.yml                  # Conda environment
 └── README.md
 ```
-
-### Adding a new dataset
-
-Drop a new sub-directory `model/instructions/<my_data>/` with `event_extract.md`,
-`query_event_extract.md`, and `pm_doc2query.md`, then add a branch to
-`_ds_tag` in `model/prompt_registry.py`. All pipeline scripts will pick up
-the new prompts automatically -- no other edits required.
 
 ---
 
