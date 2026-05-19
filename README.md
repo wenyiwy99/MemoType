@@ -182,7 +182,7 @@ Outputs:
   intermediates (Stage-1 draft, parsed refs, Stage-2 response, judge
   verdict).
 - `result/generation/<data>_generation.csv` -- 8-column main table:
-  `GPT5Judge / F1 / BLEU / Rouge1 / Rouge2 / RougeL / RougeLsum /
+  `GPT4Judge / F1 / BLEU / Rouge1 / Rouge2 / RougeL / RougeLsum /
   BERTScore`.
 
 ### Quick Start
