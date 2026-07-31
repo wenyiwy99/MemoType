@@ -1,0 +1,11 @@
+fastapi>=0.115.0
+uvicorn>=0.34.0
+# mem0ai itself is installed from this checkout in the Dockerfile
+spacy>=3.7.0
+pydantic>=2.10.0
+pyyaml>=6.0
+boto3>=1.34.0
+azure-identity>=1.15.0
+# Required by mem0's huggingface embedder (facebook/contriever)
+torch>=2.2.0
+sentence-transformers>=3.0.0

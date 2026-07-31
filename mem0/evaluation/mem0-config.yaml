@@ -1,0 +1,21 @@
+# Contriever retriever config, shared by every system in the comparison.
+#
+# Encoding is facebook/contriever (BERT-base, 768d) with mean pooling over the
+# attention mask, no L2 normalisation, ranked by raw dot product.
+# SentenceTransformer wraps facebook/contriever as Transformer + mean Pooling
+# and `encode()` does not normalise, so this reproduces those vectors exactly.
+# Qdrant collections are created with Distance.DOT to match the ranking.
+
+version: "v1.1"
+
+llm:
+  provider: openai
+  config:
+    model: gpt-4o-mini
+    temperature: 0.1
+
+embedder:
+  provider: huggingface
+  config:
+    model: facebook/contriever
+    embedding_dims: 768
