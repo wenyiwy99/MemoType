@@ -16,7 +16,7 @@ import torch
 from tqdm import tqdm
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from data_utils import load_session, process_em  # noqa: E402
+from data_utils import load_session, load_session_dates, process_em  # noqa: E402
 
 MEM_TYPES = ["EM", "PM", "GM"]
 ELEMENTS = ["T", "P", "L"]
@@ -108,7 +108,8 @@ def run_router(session_dicts, session_ids, model, tok, device, batch):
     return out_map
 
 
-def assemble(session_dicts, session_ids, route_map, data_name, em_batch=200):
+def assemble(session_dicts, session_ids, route_map, data_name, session_dates,
+             em_batch=200):
     """Run EM event extraction on EM turns and build the final per-session
     schema with EM_Info / EM_Index."""
     em_jobs = [
@@ -125,6 +126,7 @@ def assemble(session_dicts, session_ids, route_map, data_name, em_batch=200):
             [c[2] for c in chunk],
             [[1, 0, 0]] * len(chunk),
             data_name,
+            dates=[session_dates.get(c[0]) for c in chunk],
         )
         for (sid, ti, _), ev, n in zip(chunk, ev_list, ev_idx_list):
             em_event_map[(sid, ti)] = ev
@@ -177,13 +179,22 @@ def main():
     session_dicts, session_ids = load_session(data_path)
     device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
+    # PerLTQA: every answer lives in dialogues_* sessions, so they are routed
+    # to all three memory types; profile / social / events go through the router.
+    forced = [sid for sid in session_ids
+              if args.data == "perltqa" and sid.startswith("dialogues")]
+    forced_set = set(forced)
+    routed = [sid for sid in session_ids if sid not in forced_set]
+
     model, tok = load_router(args.adapter, args.qwen3_base, device)
-    route_map = run_router(session_dicts, session_ids, model, tok, device, args.batch)
+    route_map = run_router(session_dicts, routed, model, tok, device, args.batch)
+    route_map.update({sid: [[1, 1, 1]] * len(session_dicts[sid]) for sid in forced})
     # Free GPU before launching the async LLM stage for EM event extraction.
     del model
     torch.cuda.empty_cache()
 
-    sess_res = assemble(session_dicts, session_ids, route_map, args.data)
+    sess_res = assemble(session_dicts, session_ids, route_map, args.data,
+                        load_session_dates(data_path))
     with open(save_path, "w", encoding="utf-8") as f:
         json.dump(sess_res, f, ensure_ascii=False, indent=4)
 

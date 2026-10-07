@@ -118,7 +118,10 @@ def extract_em_query_events(data, data_name: str):
         for qa in sample["qa"]:
             if qa.get("retrieval_type") == "EM":
                 em_jobs.append(qa)
-                em_prompts.append(template.format(text_to_be_processed=qa["question"]))
+                em_prompts.append(template.format(
+                    question_date=qa.get("question_date") or "unknown date",
+                    text_to_be_processed=qa["question"],
+                ))
     if not em_prompts:
         return
     parsed = extract_event_query(asyncio.run(run_async(em_prompts)))

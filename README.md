@@ -2,7 +2,9 @@
 
 ![MemoType Framework](Fig/memotype.png)
 
-Official implementation of the paper **"Memory Type Varies: Empowering LLM Agents for Long-Term Memory with Diverse Strategies"**.
+Official implementation of the **NeurIPS 2026** paper **"Memory Type Varies: Empowering LLM Agents for Long-Term Memory with Diverse Strategies"**.
+
+If you have any questions, please feel free to contact us at [wenyiwy2022@163.com](mailto:wenyiwy2022@163.com).
 
 ---
 
@@ -20,6 +22,7 @@ Official implementation of the paper **"Memory Type Varies: Empowering LLM Agent
   - [Step 4: Generation](#step-4-generation)
 - [Acknowledgements](#acknowledgements)
 - [Citation](#citation)
+- [Contact](#contact)
 
 ---
 
@@ -249,13 +252,19 @@ We thank the creators of the following resources:
 If you find this work useful, please cite our paper:
 
 ```bibtex
-@article{memotype,
+@inproceedings{memotype,
   title={Memory Type Varies: Empowering LLM Agents for Long-Term Memory with Diverse Strategies},
   author={},
-  journal={},
+  booktitle={Advances in Neural Information Processing Systems (NeurIPS)},
   year={2026}
 }
 ```
+
+---
+
+## Contact
+
+For any questions, please contact us at [wenyiwy2022@163.com](mailto:wenyiwy2022@163.com).
 
 ---
 

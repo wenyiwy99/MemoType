@@ -52,6 +52,18 @@ def load_session(load_path):
     return session_dicts, session_ids
 
 
+def load_session_dates(load_path):
+    """Return ``{sid: session_date}``; ``sessions_dates`` is aligned with
+    ``sessions.keys()`` order and is absent for perltqa."""
+    sid_to_date = {}
+    for entry in load_data(load_path):
+        sids = list(entry["sessions"].keys())
+        dates = entry.get("sessions_dates") or [None] * len(sids)
+        for sid, date in zip(sids, dates):
+            sid_to_date.setdefault(sid, date)
+    return sid_to_date
+
+
 def extract_event(text_list):
     event_pattern = re.compile(
         r"Time: ([^\n]*)\s*(?=Person\(s\)|\Z)"
@@ -127,12 +139,19 @@ def store_route(sample, sess_route):
         sample["EM_Index"].extend([turn_id] * sess_route["EM_Index"][i])
 
 
-def process_em(data, types, data_name: str):
+def process_em(data, types, data_name: str, dates=None):
     """Run the dataset-specific EM event-element extraction prompt on
-    texts whose ``types[i][0] == 1``."""
+    texts whose ``types[i][0] == 1``. ``dates[i]`` is the session date of
+    ``data[i]``, used to resolve relative time expressions."""
     em_prompt = prompts.event_extract(data_name)
-    em_memory = [data[i] for i in range(len(types)) if types[i][0] == 1]
-    prompt_list = [em_prompt.format(text_to_be_processed=t) for t in em_memory]
+    dates = dates or [None] * len(data)
+    prompt_list = [
+        em_prompt.format(
+            session_date=dates[i] or "unknown date",
+            text_to_be_processed=data[i],
+        )
+        for i in range(len(types)) if types[i][0] == 1
+    ]
     return extract_event(asyncio.run(run_async(prompt_list)))
 
 
